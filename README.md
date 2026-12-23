@@ -70,7 +70,7 @@ verifies them, scores them, and tracks them over time.
 Requires **Python 3.11+**.
 
 ```bash
-git clone https://github.com/imnneonn/unflared-v2.git && cd unflared-v2
+git clone https://github.com/imnneonn/Unflared.git && cd Unflared
 python -m venv .venv && . .venv/bin/activate
 pip install .            # or: pip install -r requirements.txt
 ```
@@ -154,7 +154,7 @@ Hard cap 100.
 ## Feature requests
 
 Missing a technique, source, or dashboard nicety? Open an
-[issue](https://github.com/imnneonn/unflared-v2/issues) and describe what you'd
+[issue](https://github.com/imnneonn/Unflared/issues) and describe what you'd
 like to see — feature requests are welcome and shape the roadmap.
 
 ## License
