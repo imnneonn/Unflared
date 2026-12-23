@@ -1,0 +1,11 @@
+dnspython>=2.6
+fastapi>=0.110
+uvicorn[standard]>=0.29
+httpx>=0.27
+cryptography>=42.0
+mmh3>=4.0            # favicon hashing (pure-python fallback included)
+pyjarm>=0.0.5        # JARM TLS fingerprinting (deep scan)
+# pyjarm imports these but does not declare them:
+requests>=2.31
+rich>=13.0
+colorama>=0.4

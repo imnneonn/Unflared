@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unflared v2</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+</head>
+<body>
+<div class="app">
+
+  <!-- ============================== SIDEBAR ============================== -->
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#2dd4bf"/>
+        </linearGradient></defs>
+        <circle cx="16" cy="16" r="13" fill="none" stroke="url(#lg)" stroke-width="2"/>
+        <circle cx="16" cy="16" r="6.5" fill="none" stroke="url(#lg)" stroke-width="1.6" opacity=".65"/>
+        <circle cx="16" cy="16" r="2.2" fill="url(#lg)"/>
+        <line x1="16" y1="16" x2="27" y2="8" stroke="#2dd4bf" stroke-width="1.4" opacity=".9"/>
+      </svg>
+      <div class="brand-text">
+        <h1>Unflared <span class="v2">v2</span></h1>
+        <span class="tag">origin exposure console</span>
+      </div>
+    </div>
+
+    <nav>
+      <button class="tab active" data-tab="single"><span class="ico">⌖</span> Single scan</button>
+      <button class="tab" data-tab="batch"><span class="ico">☰</span> Batch</button>
+      <button class="tab" data-tab="ops"><span class="ico">⚙</span> Ops</button>
+    </nav>
+
+    <div class="side-section">
+      <h3><span class="sq violet"></span>Data sources</h3>
+      <input id="shodan-key" type="password" placeholder="Shodan API key (optional)" spellcheck="false" autocomplete="off">
+      <input id="otx-key" type="password" placeholder="OTX API key (optional)" spellcheck="false" autocomplete="off">
+      <span id="shodan-status" class="dim"></span>
+    </div>
+
+    <div class="side-section hints">
+      <h3><span class="sq teal"></span>Notes</h3>
+      <span class="dim" id="cf-source">cloudflare ranges: not loaded</span>
+      <span class="dim" id="deep-support"></span>
+    </div>
+  </aside>
+
+  <!-- =============================== MAIN ================================ -->
+  <main>
+
+    <!-- ============================ SINGLE TAB ============================ -->
+    <section id="tab-single" class="tabpane active">
+      <div class="command">
+        <div class="cmd-field">
+          <span class="cmd-ico">⌕</span>
+          <input id="domain" type="text" placeholder="example.com" spellcheck="false" autocomplete="off">
+        </div>
+        <label class="deep-toggle" title="JARM, common-port probe, Shodan InternetDB, screenshots (needs wkhtmltoimage) on confirmed exposures">
+          <input id="deep" type="checkbox"> <span>deep</span>
+        </label>
+        <button id="scan-btn" class="primary">Scan</button>
+        <button id="cancel-btn" class="danger" hidden>Cancel</button>
+      </div>
+      <div id="status-line" class="statusline"></div>
+
+      <div class="toolbar">
+        <button id="cluster-toggle" title="group graph nodes by discovery source">cluster by source</button>
+        <button id="graph-png" title="download the network graph as PNG">⤓ graph PNG</button>
+        <span class="spacer"></span>
+        <button id="report-html" title="self-contained HTML report with remediation advice">report HTML</button>
+        <button id="report-md" title="Markdown report">report MD</button>
+      </div>
+
+      <div class="grid">
+        <div class="panel">
+          <h2><span class="sq violet"></span>Network graph</h2>
+          <canvas id="graph" width="640" height="480"></canvas>
+          <div class="legend">
+            <span><i class="dot pending"></i>unchecked</span>
+            <span><i class="dot cf"></i>behind Cloudflare</span>
+            <span><i class="dot cdn"></i>other CDN/WAF</span>
+            <span><i class="dot exposed"></i>exposed</span>
+            <span><i class="dot wild"></i>wildcard DNS</span>
+          </div>
+        </div>
+        <div class="panel col-gauge">
+          <h2><span class="sq teal"></span>Exposure score</h2>
+          <canvas id="gauge" width="340" height="260"></canvas>
+          <div id="score-verdict" class="verdict">&mdash;</div>
+          <div id="score-meta" class="scoremeta"></div>
+          <h2 class="with-gap"><span class="sq rose"></span>Where the leaks sit</h2>
+          <div id="map"></div>
+          <div id="map-note" class="mapnote hidden">map unavailable (offline)</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2><span class="sq rose"></span>Findings <span id="new-badge" class="pulse hidden">new since last scan</span></h2>
+        <div id="findings" class="findings"><div class="empty">Run a scan to see findings.</div></div>
+      </div>
+      <div class="panel" id="wildcard-panel" hidden>
+        <h2><span class="sq amber"></span>Wildcard DNS detected</h2>
+        <div id="wildcard-detail" class="wildcard"></div>
+      </div>
+      <div class="panel" id="spf-panel" hidden>
+        <h2><span class="sq amber"></span>SPF / TXT records mined</h2>
+        <div id="spf-detail" class="spf"></div>
+      </div>
+    </section>
+
+    <!-- ============================ BATCH TAB ============================= -->
+    <section id="tab-batch" class="tabpane">
+      <div class="panel batch-io">
+        <h2><span class="sq violet"></span>Domain list</h2>
+        <textarea id="batch-input" rows="7" placeholder="one domain per line&#10;# lines starting with # are comments&#10;example.com&#10;staging.example.net"></textarea>
+        <div class="scanbar">
+          <label class="filebtn">⇪ upload .txt<input id="batch-file" type="file" accept=".txt,text/plain" hidden></label>
+          <label class="deep-toggle"><input id="batch-deep" type="checkbox"> <span>deep scan</span></label>
+          <button id="batch-start" class="primary">Start batch</button>
+          <button id="batch-cancel" class="danger" hidden>Cancel</button>
+          <span class="spacer"></span>
+          <button id="batch-csv" disabled>⤓ Export CSV</button>
+        </div>
+        <div id="batch-status" class="statusline"></div>
+      </div>
+      <div class="panel">
+        <h2><span class="sq teal"></span>Results</h2>
+        <table class="batchtable">
+          <thead><tr><th>domain</th><th>status</th><th>score</th><th>findings</th><th>progress</th></tr></thead>
+          <tbody id="batch-rows"></tbody>
+        </table>
+      </div>
+      <div class="panel hidden" id="batch-detail-panel">
+        <h2 id="batch-detail-title">detail</h2>
+        <div id="batch-detail"></div>
+      </div>
+    </section>
+
+    <!-- ============================= OPS TAB ============================== -->
+    <section id="tab-ops" class="tabpane">
+      <div class="grid">
+        <div class="panel">
+          <h2><span class="sq violet"></span>Scheduled re-scans</h2>
+          <div id="sched-list" class="schedlist"></div>
+          <div class="sched-form">
+            <input id="sched-name" type="text" placeholder="name (optional)">
+            <input id="sched-domains" type="text" placeholder="domains, comma separated">
+            <div class="row">
+              <select id="sched-mode">
+                <option value="every">every</option>
+                <option value="daily">daily at</option>
+                <option value="weekly">weekly</option>
+              </select>
+              <input id="sched-value" type="text" placeholder="6h / 03:30 / mon@09:00">
+              <label class="deep-toggle"><input id="sched-deep" type="checkbox"> <span>deep</span></label>
+            </div>
+            <input id="sched-webhook" type="text" placeholder="alert webhook URL (Slack / Discord / generic)">
+            <button id="sched-add" class="primary">Add schedule</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2><span class="sq rose"></span>Alert log</h2>
+          <div id="alert-log" class="alertlog"><div class="empty">No alerts yet.</div></div>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="panel">
+          <h2><span class="sq teal"></span>Saved scans</h2>
+          <div id="saved-scans" class="savedlist"><div class="empty">No history yet.</div></div>
+        </div>
+        <div class="panel">
+          <h2><span class="sq amber"></span>Timeline &amp; diff &mdash; <span id="tl-domain" class="dim">pick a saved scan</span></h2>
+          <div id="timeline" class="timeline"></div>
+          <div id="tl-diff" class="tldiff"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2><span class="sq teal"></span>Allowlist &amp; triage &mdash; <span id="triage-domain" class="dim">no domain loaded</span></h2>
+        <div class="scanbar">
+          <input id="allow-value" type="text" placeholder="expected origin IP or hostname">
+          <select id="allow-kind"><option value="ip">IP</option><option value="host">host</option></select>
+          <button id="allow-add">Allowlist</button>
+          <span class="spacer"></span>
+          <span class="dim">suppressed findings stay visible but stop counting towards the score</span>
+        </div>
+        <div id="allow-list" class="allowlist"></div>
+        <div id="mark-list" class="allowlist"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="node-drawer" class="drawer hidden">
+  <div class="drawer-head">
+    <h2 id="drawer-title">node</h2>
+    <button id="drawer-close">✕</button>
+  </div>
+  <div id="drawer-body"></div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

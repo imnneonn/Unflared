@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unflared-v2"
+description = "Find origin servers exposed behind Cloudflare: discovery, verification, exposure scoring, local dashboard."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "The Unflared Authors" }]
+keywords = ["cloudflare", "origin", "exposure", "security", "dns", "recon", "defensive"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Environment :: Web Environment",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+]
+dynamic = ["version"]
+dependencies = [
+  "dnspython>=2.6",
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "httpx>=0.27",
+  "cryptography>=42.0",
+  "mmh3>=4.0",
+  "pyjarm>=0.0.5",
+  # pyjarm imports these but does not declare them:
+  "requests>=2.31",
+  "rich>=13.0",
+  "colorama>=0.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+unflared = "unflared.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "unflared.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["unflared*"]
+
+[tool.setuptools.package-data]
+unflared = ["dashboard/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,29 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# local secrets / state - never commit
+.env
+.env.*
+*.key
+*.pem
+history.json
+timeline.json
+triage.json
+schedules.json
+alerts.json
+shots/
+*.log
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
