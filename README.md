@@ -151,6 +151,12 @@ sensitive open ports +2 each (cap +8). Historical-only DNS links ×0.8.
 Wildcard DNS −12 overall. Suppressed (triaged/allowlisted) findings weigh 0.
 Hard cap 100.
 
+## Feature requests
+
+Missing a technique, source, or dashboard nicety? Open an
+[issue](https://github.com/imnneonn/unflared-v2/issues) and describe what you'd
+like to see — feature requests are welcome and shape the roadmap.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
