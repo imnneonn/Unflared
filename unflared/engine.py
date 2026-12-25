@@ -24,6 +24,7 @@ v2.5 adds:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import time
 from pathlib import Path
@@ -82,8 +83,66 @@ class _Cancel:
         if self._evt.is_set():
             raise ScanCancelled()
 
+    async def wait(self):
+        await self._evt.wait()
+
+
+def _has_cancel(exc: BaseException) -> bool:
+    """True if exc is (or wraps, e.g. in an ExceptionGroup) a ScanCancelled."""
+    if isinstance(exc, ScanCancelled):
+        return True
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_has_cancel(e) for e in exc.exceptions)
+    return False
+
 
 async def scan_domain(
+    domain_raw: str,
+    *,
+    deep: bool = False,
+    shodan_key: str | None = None,
+    otx_key: str | None = None,
+    webhook: str | None = None,
+    on_event: Callable[[dict], None] | None = None,
+    cancel: _Cancel | None = None,
+    data_dir: Path | None = None,
+) -> dict:
+    """Scan one domain with prompt cancellation.
+
+    The scan body runs as a task raced against ``cancel``: as soon as cancel
+    fires, every in-flight lookup is cancelled and ScanCancelled is raised
+    immediately, regardless of which stage the scan is in.
+    """
+    cancel = cancel or _Cancel()
+    if cancel.cancelled:
+        raise ScanCancelled()
+    inner = asyncio.ensure_future(_scan_domain(
+        domain_raw, deep=deep, shodan_key=shodan_key, otx_key=otx_key,
+        webhook=webhook, on_event=on_event, cancel=cancel, data_dir=data_dir))
+    waiter = asyncio.ensure_future(cancel.wait())
+    try:
+        done, _ = await asyncio.wait({inner, waiter},
+                                     return_when=asyncio.FIRST_COMPLETED)
+        if inner in done:
+            try:
+                return inner.result()
+            except BaseExceptionGroup as eg:
+                if _has_cancel(eg):
+                    raise ScanCancelled() from None
+                raise
+        inner.cancel()
+        with contextlib.suppress(BaseException):
+            await inner
+        raise ScanCancelled()
+    finally:
+        waiter.cancel()
+        if not inner.done():
+            inner.cancel()
+        with contextlib.suppress(BaseException):
+            await waiter
+
+
+async def _scan_domain(
     domain_raw: str,
     *,
     deep: bool = False,
@@ -144,21 +203,22 @@ async def scan_domain(
     # ---- baseline + wildcard + favicon (in parallel) ------------------------
     cancel.check()
     ev("stage", stage="baseline", message="fetching live site + wildcard check + favicon")
-    baseline_t = asyncio.create_task(vfy.fetch_baseline(domain))
-    wildcard_t = asyncio.create_task(dnsutils.wildcard_check(domain))
-    favicon_t = asyncio.create_task(fav.fetch_favicon(f"https://{domain}"))
-    baseline = await baseline_t
-    if not baseline.ok:
+    async with asyncio.TaskGroup() as tg:
+        baseline_t = tg.create_task(vfy.fetch_baseline(domain))
+        wildcard_t = tg.create_task(dnsutils.wildcard_check(domain))
+        favicon_t = tg.create_task(fav.fetch_favicon(f"https://{domain}"))
+        baseline = await baseline_t
+        if not baseline.ok:
+            wc = await wildcard_t
+            favicon_t.cancel()
+            ev("wildcard", **wc)
+            ev("error", message="could not fetch the live site - is the domain up?")
+            return {"domain": domain, "verdict": "error", "score": None,
+                    "wildcard": wc.get("wildcard"), "error": "baseline fetch failed"}
         wc = await wildcard_t
-        ev("wildcard", **wc)
-        ev("error", message="could not fetch the live site - is the domain up?")
-        return {"domain": domain, "verdict": "error", "score": None,
-                "wildcard": wc.get("wildcard"), "error": "baseline fetch failed"}
-    wc = await wildcard_t
+        icon = await favicon_t
     wildcard, wildcard_ips = wc["wildcard"], wc["ips"]
     ev("wildcard", **wc)
-
-    icon = await favicon_t
     favicon_hash = fav.shodan_hash(icon) if icon else None
     ev("stage", stage="baseline-ok", message="live site baseline captured",
        baseline={"title": baseline.title, "status": baseline.status,
@@ -171,30 +231,31 @@ async def scan_domain(
     ev("stage", stage="discover",
        message="crt.sh + patterns + SPF/MX + mining + sources"
        + (" + passive DNS" if okey else "") + (" + Shodan" if key else ""))
-    spf_t = asyncio.create_task(dnsutils.spf_mine(domain))
-    mx_t = asyncio.create_task(dnsutils.mx_hosts(domain))
-    passive_t = asyncio.create_task(otx.passive_dns(domain, okey))
-    srcs_t = asyncio.create_task(sources.collect(domain, favicon_hash))
-    mined_t = asyncio.create_task(mining.mine(domain))
-    axfr_t = asyncio.create_task(dnsutils.axfr(domain))
-    mx = await mx_t
-    passive = await passive_t
-    if passive.get("error"):
-        ev("stage", stage="passive-note", message=passive["error"])
-    srcs = await srcs_t
-    for note in srcs["notes"]:
-        ev("stage", stage="source-note", message=note)
-    mined = await mined_t
-    axfr = await axfr_t
-    if axfr["hosts"]:
-        ev("stage", stage="axfr",
-           message=f"zone transfer SUCCEEDED on {', '.join(axfr['ns'])}: "
-                   f"{len(axfr['hosts'])} names dumped")
+    async with asyncio.TaskGroup() as tg:
+        spf_t = tg.create_task(dnsutils.spf_mine(domain))
+        mx_t = tg.create_task(dnsutils.mx_hosts(domain))
+        passive_t = tg.create_task(otx.passive_dns(domain, okey))
+        srcs_t = tg.create_task(sources.collect(domain, favicon_hash))
+        mined_t = tg.create_task(mining.mine(domain))
+        axfr_t = tg.create_task(dnsutils.axfr(domain))
+        mx = await mx_t
+        passive = await passive_t
+        if passive.get("error"):
+            ev("stage", stage="passive-note", message=passive["error"])
+        srcs = await srcs_t
+        for note in srcs["notes"]:
+            ev("stage", stage="source-note", message=note)
+        mined = await mined_t
+        axfr = await axfr_t
+        if axfr["hosts"]:
+            ev("stage", stage="axfr",
+               message=f"zone transfer SUCCEEDED on {', '.join(axfr['ns'])}: "
+                       f"{len(axfr['hosts'])} names dumped")
+        spf = await spf_t
     groups = await cand_mod.discover(domain, mx, {}, passive=passive)
     groups["mined"] = set(mined["hosts"])
     groups["axfr"] = set(axfr["hosts"])
     groups["sources"] = set(srcs["hosts"])
-    spf = await spf_t
 
     # Shodan searches (key-gated)
     shodan_ips: set[str] = set()
@@ -516,7 +577,8 @@ async def run_batch(
     cancel: _Cancel | None = None,
 ) -> list[dict]:
     """Run domains one at a time through the same engine. Cancellation is
-    checked between domains, so a batch stops cleanly."""
+    immediate: the running domain is aborted, marked ``cancelled`` via an
+    event, and ScanCancelled is raised."""
     cancel = cancel or _Cancel()
     results = []
     for i, d in enumerate(domains):
@@ -532,7 +594,7 @@ async def run_batch(
             if on_event:
                 on_event({"type": "batch", "index": i, "total": len(domains),
                           "domain": d, "state": "cancelled"})
-            break
+            raise
         results.append(summary)
         if on_event:
             on_event({"type": "batch", "index": i, "total": len(domains),

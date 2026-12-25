@@ -4,6 +4,7 @@ Run: pytest -q
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 
@@ -175,3 +176,48 @@ def test_packaged_dashboard_present():
     assert (server.DASHBOARD_DIR / "index.html").exists()
     assert (server.DASHBOARD_DIR / "app.js").exists()
     assert (server.DASHBOARD_DIR / "style.css").exists()
+
+
+def test_cancel_is_prompt(monkeypatch):
+    from unflared import engine
+
+    async def fake_scan(domain_raw, **kw):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(engine, "_scan_domain", fake_scan)
+
+    async def run():
+        cancel = engine._Cancel()
+        asyncio.get_running_loop().call_later(0.05, cancel.cancel)
+        t0 = time.monotonic()
+        with pytest.raises(engine.ScanCancelled):
+            await engine.scan_domain("example.com", cancel=cancel)
+        return time.monotonic() - t0
+
+    assert asyncio.run(run()) < 1.0
+
+
+def test_cancel_unwraps_exception_group(monkeypatch):
+    from unflared import engine
+
+    async def fake_scan(domain_raw, **kw):
+        raise ExceptionGroup("tg", [engine.ScanCancelled()])
+
+    monkeypatch.setattr(engine, "_scan_domain", fake_scan)
+    with pytest.raises(engine.ScanCancelled):
+        asyncio.run(engine.scan_domain("example.com"))
+
+
+def test_batch_cancel_propagates(monkeypatch):
+    from unflared import engine
+
+    async def fake_scan(d, **kw):
+        raise engine.ScanCancelled()
+
+    monkeypatch.setattr(engine, "scan_domain", fake_scan)
+    events = []
+    with pytest.raises(engine.ScanCancelled):
+        asyncio.run(engine.run_batch(["a.example", "b.example"],
+                                     on_event=events.append))
+    assert any(e.get("state") == "cancelled" for e in events)
+    assert not any(e.get("domain") == "b.example" for e in events)

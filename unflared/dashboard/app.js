@@ -57,8 +57,12 @@ function handleEvent(ev) {
     case "done":      onDone(ev, d); break;
     case "batch":     onBatch(ev); break;
     case "error":     onError(ev, d); break;
-    case "cancelled": setStatus("scan cancelled"); setButtons(false); scanning = false; break;
-    case "stream-end": setButtons(false); scanning = false; break;
+    case "cancelled":
+      wantCancel = false;
+      setStatus("scan cancelled"); setButtons(false); scanning = false; break;
+    case "stream-end":
+      if (wantCancel) setStatus("scan cancelled");
+      wantCancel = false; setButtons(false); scanning = false; break;
   }
 }
 
@@ -82,6 +86,16 @@ function setButtons(running) {
   $("batch-start").disabled = running;
   $("cancel-btn").hidden = !running;
   $("batch-cancel").hidden = !running;
+  if (running) { $("cancel-btn").disabled = false; $("batch-cancel").disabled = false; }
+}
+
+function requestCancel() {
+  if (wantCancel || !scanning) return;
+  wantCancel = true;
+  setStatus("cancelling...");
+  $("cancel-btn").disabled = true;
+  $("batch-cancel").disabled = true;
+  send({ op: "cancel" });
 }
 
 /* ------------------------------------------------------------ graph (2d) */
@@ -380,6 +394,7 @@ function renderFindings(container, findings, hostinfoMap) {
 
 /* ------------------------------------------------------------- handlers */
 function onStage(ev, d) {
+  if (wantCancel) return;
   if (d && (!currentDomain || currentDomain !== d)) {
     if (scanning && graph.center && currentDomain && currentDomain !== d) resetSingle(d);
   }
@@ -446,7 +461,7 @@ function onProbe(ev, d) {
   const row = batch.rows.get(d);
   if (row) {
     row.progress = Math.max(row.progress || 0, 70);
-    if (batch.detailDomain === d) setStatus(`${d}: ${ev.message}`);
+    if (batch.detailDomain === d && !wantCancel) setStatus(`${d}: ${ev.message}`);
   }
 }
 
@@ -485,6 +500,7 @@ function onScore(ev, d) {
 }
 
 function onDone(ev, d) {
+  wantCancel = false;
   const s = ev.summary;
   currentSummary = s;
   renderFindings($("findings"), s.findings, s.hostinfo);
@@ -531,6 +547,7 @@ function onDone(ev, d) {
 }
 
 function onError(ev, d) {
+  if (wantCancel) return;
   setStatus(`error: ${ev.message}`);
   if (d) {
     const row = batch.rows.get(d);
@@ -550,8 +567,7 @@ function onBatch(ev) {
     renderBatchRow(row);
   } else if (ev.state === "cancelled") {
     const row = batch.rows.get(ev.domain);
-    if (row) row.state = "error", row.error = "cancelled";
-    renderBatchRow(row);
+    if (row) { row.state = "cancelled"; row.error = "cancelled"; renderBatchRow(row); }
   }
 }
 
@@ -564,7 +580,7 @@ $("scan-btn").addEventListener("click", () => {
 $("domain").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("scan-btn").click();
 });
-$("cancel-btn").addEventListener("click", () => { wantCancel = true; send({ op: "cancel" }); });
+$("cancel-btn").addEventListener("click", requestCancel);
 
 function startScan(domains, deep) {
   if (scanning) return;
@@ -594,7 +610,7 @@ $("batch-start").addEventListener("click", () => {
   if (!domains.length) { $("batch-status").textContent = "no domains to scan"; return; }
   startScan(domains, $("batch-deep").checked);
 });
-$("batch-cancel").addEventListener("click", () => { wantCancel = true; send({ op: "cancel" }); });
+$("batch-cancel").addEventListener("click", requestCancel);
 
 function parseBatch(text) {
   const out = [], seen = new Set();
@@ -612,6 +628,7 @@ function parseBatch(text) {
 const chipClass = {
   clear: "status-clear", exposed: "status-exposed", suspicious: "status-suspicious",
   error: "status-error", running: "status-running", queued: "status-queued",
+  cancelled: "status-cancelled",
 };
 
 function renderBatchTable() {

@@ -15,6 +15,8 @@
 - Dashboard: Ops tab (schedules, alerts, saved scans, timeline diff,
   allowlists), node drawer, cluster-by-source graph, PNG export,
   "Aurora" visual redesign
+- Dashboard: instant, clean scan cancellation (in-flight lookups aborted,
+  no error on cancel, status + batch row marked cancelled)
 
 ## 2.0.0
 - Shodan cert + favicon search, OTX passive DNS (key-gated)

@@ -225,10 +225,10 @@ async def ws(ws: WebSocket):
                 task = asyncio.create_task(run())
 
             elif op == "cancel":
-                if _state["cancel"]:
+                if _state["cancel"] and not _state["cancel"].cancelled:
                     _state["cancel"].cancel()
                     await queue.put({"type": "stage", "stage": "cancel",
-                                     "message": "cancelling after the current step..."})
+                                     "message": "cancelling..."})
 
             elif op == "history":
                 d = (msg.get("domain") or "").strip().lower()

@@ -340,6 +340,7 @@ button.danger:hover:not(:disabled) { background: rgba(244, 63, 94, .16); color: 
 .status-error     { color: var(--purple); background: rgba(192, 132, 252, .10); }
 .status-running   { color: var(--green);  background: rgba(52, 211, 153, .10); animation: pulse 1.1s infinite; }
 .status-queued    { color: var(--dim); }
+.status-cancelled { color: var(--dim); background: rgba(255, 255, 255, .05); }
 .score-cell.clear      { color: var(--cyan); }
 .score-cell.exposed    { color: var(--red); }
 .score-cell.suspicious { color: var(--orange); }
